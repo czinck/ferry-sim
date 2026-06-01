@@ -6,6 +6,7 @@ import type { Environment } from "../sim/environment.ts";
 import type { EngineCommand } from "../sim/forces.ts";
 import type { ControlLayout, VTrack, HTrack } from "../controls/input.ts";
 import { landingRating, type DockResult } from "../game/scoring.ts";
+import type { World } from "../sim/world.ts";
 
 export interface HudInfo {
   scenarioName: string;
@@ -176,8 +177,8 @@ function drawResult(ctx: CanvasRenderingContext2D, d: DockResult) {
 
   ctx.fillStyle = "#fff";
   ctx.textAlign = "center";
-  ctx.font = "bold 22px system-ui, sans-serif";
-  ctx.fillText("DOCKED", w / 2, y + 32);
+  ctx.font = "bold 18px system-ui, sans-serif";
+  ctx.fillText(`DOCKED — ${d.terminal}`, w / 2, y + 30);
 
   ctx.font = "bold 42px system-ui, sans-serif";
   ctx.fillStyle = d.score >= 80 ? "#5fe08a" : d.score >= 50 ? "#e0d15f" : "#e08a5f";
@@ -197,6 +198,99 @@ function drawResult(ctx: CanvasRenderingContext2D, d: DockResult) {
   );
   ctx.fillStyle = "#9fb8c0";
   ctx.fillText("press R to reset", w / 2, y + 162);
+}
+
+// Corner overview of the whole route, the shoreline, terminals and the boat.
+export function drawMinimap(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  _h: number,
+  world: World,
+  s: BoatState,
+  viewMeters: number,
+) {
+  const pad = 60; // world-metre padding around the bounds
+  const b = world.bounds;
+  const minX = b.minX - pad;
+  const maxX = b.maxX + pad;
+  const minY = b.minY - pad;
+  const maxY = b.maxY + pad;
+  const worldW = maxX - minX;
+  const worldH = maxY - minY;
+
+  const mmW = Math.min(180, w * 0.34);
+  const mmH = (mmW * worldH) / worldW;
+  const boxX = w - mmW - 12;
+  const boxY = 12;
+  const sc = mmW / worldW;
+
+  const px = (wx: number) => boxX + (wx - minX) * sc;
+  const py = (wy: number) => boxY + (maxY - wy) * sc; // flip Y
+
+  ctx.save();
+  roundRect(ctx, boxX, boxY, mmW, mmH, 8);
+  ctx.fillStyle = "rgba(11,58,74,0.92)"; // water
+  ctx.fill();
+  ctx.clip(); // keep land + markers inside the box
+
+  for (const land of world.land) {
+    ctx.beginPath();
+    land.points.forEach(([wx, wy], i) => {
+      const X = px(wx);
+      const Y = py(wy);
+      if (i === 0) ctx.moveTo(X, Y);
+      else ctx.lineTo(X, Y);
+    });
+    ctx.closePath();
+    ctx.fillStyle = "#2b3b33";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(127,174,138,0.8)";
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // Route line + terminals
+  ctx.strokeStyle = "rgba(160,210,230,0.7)";
+  ctx.setLineDash([4, 3]);
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  world.route.forEach(([wx, wy], i) => {
+    const X = px(wx);
+    const Y = py(wy);
+    if (i === 0) ctx.moveTo(X, Y);
+    else ctx.lineTo(X, Y);
+  });
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#7fe0a0";
+  for (const [wx, wy] of world.route) {
+    ctx.beginPath();
+    ctx.arc(px(wx), py(wy), 3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Roughly-visible area
+  ctx.strokeStyle = "rgba(255,255,255,0.35)";
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.arc(px(s.x), py(s.y), (viewMeters / 2) * sc, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Boat
+  const hx = Math.cos(s.heading);
+  const hy = Math.sin(s.heading);
+  ctx.strokeStyle = "#fff";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(px(s.x), py(s.y));
+  ctx.lineTo(px(s.x + hx * 90), py(s.y + hy * 90));
+  ctx.stroke();
+  ctx.fillStyle = "#ffcf33";
+  ctx.beginPath();
+  ctx.arc(px(s.x), py(s.y), 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
 }
 
 function toCompass(angleFromEastCCW: number): number {

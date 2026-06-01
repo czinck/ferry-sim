@@ -11,6 +11,7 @@ const STOPPED_SPEED = 0.25; // m/s, body
 const STOPPED_YAW = 0.05; // rad/s
 
 export interface DockResult {
+  terminal: string;
   score: number; // 0..100
   worstImpact: number; // m/s
   posError: number; // m
@@ -23,36 +24,83 @@ export class DockingScorer {
   docked = false;
   result: DockResult | null = null;
   private elapsed = 0;
+  private dockedBerth: Berth | null = null;
+  private wasInContact = false;
 
   reset() {
     this.worstImpact = 0;
     this.docked = false;
     this.result = null;
     this.elapsed = 0;
+    this.dockedBerth = null;
+    this.wasInContact = false;
   }
 
-  // Call once per physics step.
-  update(s: BoatState, berth: Berth, closingThisStep: number, dt: number) {
-    if (this.docked) return;
-    this.elapsed += dt;
-    if (closingThisStep > this.worstImpact) this.worstImpact = closingThisStep;
-
-    const posError = Math.hypot(s.x - berth.x, s.y - berth.y);
-    const headingError = Math.abs(angleDiff(s.heading, berth.heading));
+  // Call once per physics step. Free-roam: docks at whichever terminal you land
+  // in, then re-arms automatically once you pull away so you can run the next leg.
+  update(s: BoatState, berths: Berth[], closingThisStep: number, dt: number) {
     const speed = Math.hypot(s.u, s.v);
 
+    // "Impact" is the speed you STRIKE a surface at — recorded only on the rising
+    // edge of a contact, not while you keep pressing. So bumping a fender hard
+    // counts, but easing onto the pier and then leaning on the engines does not.
+    const inContact = closingThisStep > 1e-4;
+    const struck = inContact && !this.wasInContact;
+    this.wasInContact = inContact;
+
+    if (this.docked && this.dockedBerth) {
+      // Re-arm once we've clearly left the berth (moving, or well outside it).
+      const off = Math.hypot(s.x - this.dockedBerth.x, s.y - this.dockedBerth.y);
+      if (off > this.dockedBerth.posTol * 2.5 || speed > 1.0) {
+        this.worstImpact = 0;
+        this.docked = false;
+        this.result = null;
+        this.elapsed = 0;
+        this.dockedBerth = null;
+      }
+      return;
+    }
+
+    this.elapsed += dt;
+    if (struck && closingThisStep > this.worstImpact) this.worstImpact = closingThisStep;
+
+    // Nearest berth we might be settling into.
+    let best: Berth | null = null;
+    let bestD = Infinity;
+    for (const b of berths) {
+      const d = Math.hypot(s.x - b.x, s.y - b.y);
+      if (d < bestD) {
+        bestD = d;
+        best = b;
+      }
+    }
+    if (!best) return;
+
+    // Decompose the offset into along-heading (toward the pier) and lateral.
+    const dx = s.x - best.x;
+    const dy = s.y - best.y;
+    const ch = Math.cos(best.heading);
+    const sh = Math.sin(best.heading);
+    const along = dx * ch + dy * sh; // + = nosed up to the pier
+    const across = -dx * sh + dy * ch;
+
+    const posError = bestD;
+    const headingError = Math.abs(angleDiff(s.heading, best.heading));
     if (
-      posError <= berth.posTol &&
-      headingError <= berth.headingTol &&
+      along >= -0.3 && // pressed into the notch, not just floating short of it
+      along <= 0.8 &&
+      Math.abs(across) <= best.posTol &&
+      headingError <= best.headingTol &&
       speed <= STOPPED_SPEED &&
       Math.abs(s.r) <= STOPPED_YAW
     ) {
       this.docked = true;
-      this.result = this.grade(posError, headingError);
+      this.dockedBerth = best;
+      this.result = this.grade(best, posError, headingError);
     }
   }
 
-  private grade(posError: number, headingError: number): DockResult {
+  private grade(berth: Berth, posError: number, headingError: number): DockResult {
     const gentleness = clamp01(
       1 - (this.worstImpact - IMPACT_GENTLE) / (IMPACT_HARD - IMPACT_GENTLE),
     );
@@ -62,6 +110,7 @@ export class DockingScorer {
     const score =
       55 * gentleness + 20 * align + 15 * placement + 10 * timeBonus;
     return {
+      terminal: berth.name,
       score: Math.round(score),
       worstImpact: this.worstImpact,
       posError,

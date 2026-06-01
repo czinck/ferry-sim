@@ -69,19 +69,21 @@ export function updateEnvironment(env: Environment, dt: number, t: number): void
   env.chopTorque = (Math.random() - 0.5) * 1_500_000 * c;
 }
 
+// The Hudson runs roughly N-S; current flows along the river axis. Direction is
+// where the water flows TOWARD (-y ≈ ebb south toward the harbour).
 export const CALM: EnvConfig = {
   currentSpeed: 0.4,
-  currentDir: Math.PI, // gentle ebb toward -x
+  currentDir: -Math.PI / 2 + 0.15, // gentle ebb, slightly toward Manhattan
   windSpeed: 2,
-  windDir: Math.PI * 0.5,
+  windDir: 0.4,
   roughness: 0.1,
 };
 
-// East River-ish: strong reversing current + fresh breeze.
+// Strong Hudson ebb + a fresh cross breeze off the Jersey side.
 export const ROUGH: EnvConfig = {
   currentSpeed: 2.0, // ~4 knots
-  currentDir: Math.PI * 0.95,
+  currentDir: -Math.PI / 2 - 0.1, // ebb south, slightly toward NJ
   windSpeed: 9, // ~17 knots
-  windDir: Math.PI * 1.35,
+  windDir: 0.6, // out of the WSW, blowing across the crossing
   roughness: 0.8,
 };

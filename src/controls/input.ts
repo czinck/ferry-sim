@@ -37,8 +37,13 @@ export function computeLayout(w: number, h: number): ControlLayout {
 }
 
 const THROTTLE_STEP = 0.1; // keyboard notches the throttle in even 10% steps
-const RUDDER_STEP = 0.1; // wheel notches the same way and holds position
+const RUDDER_STEP = 0.05; // finer wheel notches for gentle, sustained turns
 const DETENT = 0.06; // snap-to-neutral band
+
+// Camera zoom, expressed as metres visible across the short screen axis.
+const ZOOM_DEFAULT = 320;
+const ZOOM_MIN = 55; // tight, for docking
+const ZOOM_MAX = 2600; // the whole route at once
 
 function snapDetent(v: number): number {
   return Math.abs(v) < DETENT ? 0 : v;
@@ -59,6 +64,12 @@ export class InputManager {
   private bowThrusterEnabled: boolean;
   private canvas: HTMLCanvasElement;
 
+  // Zoom: metres across the short axis, plus pinch bookkeeping.
+  private viewMeters = ZOOM_DEFAULT;
+  private pinch = new Map<number, { x: number; y: number }>();
+  private pinchBaseDist = 0;
+  private pinchBaseMeters = ZOOM_DEFAULT;
+
   constructor(canvas: HTMLCanvasElement, opts: { bowThruster?: boolean } = {}) {
     this.canvas = canvas;
     this.bowThrusterEnabled = opts.bowThruster ?? false;
@@ -77,6 +88,8 @@ export class InputManager {
     this.command.bowThruster = 0;
     this.dragging = null;
     this.keys.clear();
+    this.pinch.clear();
+    this.pinchBaseDist = 0;
   }
 
   private attach() {
@@ -101,6 +114,9 @@ export class InputManager {
             break;
         }
       }
+      // Zoom keys repeat while held.
+      if (key === "+" || key === "=") this.zoomBy(0.9);
+      if (key === "-" || key === "_") this.zoomBy(1 / 0.9);
       this.keys.add(key);
     });
     window.addEventListener("keyup", (e) => this.keys.delete(e.key.toLowerCase()));
@@ -112,6 +128,25 @@ export class InputManager {
     c.addEventListener("pointerup", end);
     c.addEventListener("pointercancel", end);
     c.addEventListener("pointerleave", end);
+    c.addEventListener(
+      "wheel",
+      (e) => {
+        e.preventDefault();
+        this.zoomBy(Math.exp(e.deltaY * 0.0012));
+      },
+      { passive: false },
+    );
+  }
+
+  getViewMeters(): number {
+    return this.viewMeters;
+  }
+
+  private zoomBy(factor: number) {
+    this.viewMeters = Math.max(
+      ZOOM_MIN,
+      Math.min(ZOOM_MAX, this.viewMeters * factor),
+    );
   }
 
   private localPos(e: PointerEvent) {
@@ -163,6 +198,9 @@ export class InputManager {
     } else if (this.hitHTrack(L.rudder, x, y, L.trackHalfWidth)) {
       this.dragging = "rudder";
     } else {
+      // Not on a control: a candidate finger for pinch-zoom.
+      this.pinch.set(e.pointerId, { x, y });
+      this.refreshPinchBase();
       return;
     }
     this.canvas.setPointerCapture(e.pointerId);
@@ -170,12 +208,25 @@ export class InputManager {
   }
 
   private onPointerMove(e: PointerEvent) {
-    if (!this.dragging) return;
     const { x, y } = this.localPos(e);
-    this.applyDrag(x, y, this.layout());
+    if (this.dragging) {
+      this.applyDrag(x, y, this.layout());
+      return;
+    }
+    if (this.pinch.has(e.pointerId)) {
+      this.pinch.set(e.pointerId, { x, y });
+      if (this.pinch.size === 2 && this.pinchBaseDist > 0) {
+        const d = this.pinchDist();
+        this.viewMeters = Math.max(
+          ZOOM_MIN,
+          Math.min(ZOOM_MAX, (this.pinchBaseMeters * this.pinchBaseDist) / d),
+        );
+      }
+    }
   }
 
   private onPointerUp(e: PointerEvent) {
+    if (this.pinch.delete(e.pointerId)) this.refreshPinchBase();
     if (!this.dragging) return;
     try {
       this.canvas.releasePointerCapture(e.pointerId);
@@ -183,6 +234,19 @@ export class InputManager {
       /* ignore */
     }
     this.dragging = null;
+  }
+
+  private pinchDist(): number {
+    const [a, b] = [...this.pinch.values()];
+    return Math.hypot(a.x - b.x, a.y - b.y) || 1;
+  }
+  private refreshPinchBase() {
+    if (this.pinch.size === 2) {
+      this.pinchBaseDist = this.pinchDist();
+      this.pinchBaseMeters = this.viewMeters;
+    } else {
+      this.pinchBaseDist = 0;
+    }
   }
 
   private applyDrag(x: number, y: number, L: ControlLayout) {

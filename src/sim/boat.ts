@@ -83,7 +83,7 @@ export function nycFerryCatamaran(): BoatParams {
     propWalkReverseBoost: 1.8,
 
     rudderOffsetX: -13,
-    rudderCoef: 1300,
+    rudderCoef: 1050, // eased so a small wheel gives a gentle, controllable turn
     maxRudderAngle: (35 * Math.PI) / 180,
     washSpeedMax: 5.5,
 
